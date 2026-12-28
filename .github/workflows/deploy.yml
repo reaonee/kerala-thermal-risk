@@ -1,0 +1,80 @@
+name: Weekly Model Update and Deploy
+
+on:
+  schedule:
+    # Runs at 06:00 UTC (11:30 IST) every Monday, giving NASA a few hours to publish Sunday's data
+    - cron: '0 6 * * 1'
+  workflow_dispatch: # Allows you to run it manually for testing
+
+permissions:
+  contents: write # CRITICAL: Allows the bot to save files back to your GitHub repo
+
+concurrency:
+  group: weekly-model-update
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install R
+        uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true # Pre-built packages: much faster installs
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgdal-dev libproj-dev libgeos-dev libudunits2-dev libssl-dev libcurl4-openssl-dev libxml2-dev
+
+      - name: Install R Packages
+        run: |
+          Rscript -e "
+            pkgs <- c('sf', 'sp', 'spdep', 'surveillance', 'dplyr', 'tidyr', 'ggplot2', 'readr', 'lubridate',
+                      'MODISTools', 'xml2', 'httr', 'jsonlite');
+            install.packages(pkgs);
+            missing <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)];
+            if (length(missing)) stop('Failed to install: ', paste(missing, collapse = ', '))
+          "
+
+      - name: Run Model Update
+        env:
+          NASA_FIRMS_KEY: ${{ secrets.NASA_FIRMS_KEY }} # Secrets are only visible to steps that ask for them
+        run: |
+          Rscript hhh4_fire_model.R
+
+      - name: Commit back to GitHub
+        run: |
+          git config --global user.email "actions@github.com"
+          git config --global user.name "GitHub Actions"
+          git add kerala_fire_model.RData
+          for f in firms_recent.csv lst_cache.csv ndvi_cache.csv; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          git commit -m "Auto-update model predictions" || echo "No changes to commit"
+          git pull --rebase
+          git push
+
+      # Only runs when the repository variable DEPLOY_TO_HF is set to 'true'
+      # (GitHub repo > Settings > Secrets and variables > Actions > Variables).
+      # Set HF_SPACE to point at a test Space; default is the live one.
+      - name: Push to Hugging Face
+        if: ${{ vars.DEPLOY_TO_HF == 'true' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ vars.HF_SPACE || 'reaone/kerala-thermal-risk' }}
+        run: |
+          git config --global user.email "bot@github.com"
+          git config --global user.name "DataBot"
+          # Clone the space using the authentication token
+          git clone https://oauth2:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE} hf_space
+          cp kerala_fire_model.RData app.R Dockerfile hf_space/
+          cd hf_space
+          git add .
+          git commit -m "Automated update from GitHub Actions" || echo "No changes to commit"
+          # Physically push the data to Hugging Face
+          git push https://oauth2:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE} main
