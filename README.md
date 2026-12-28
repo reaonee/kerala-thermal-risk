@@ -2,7 +2,7 @@
 
 An interactive dashboard that uses NASA satellite data to show **where and when fires and extreme heat spots occur across Kerala's 14 districts**, and **why**: whether they come from hot, dry conditions, from the same area burning again, or from fire activity in neighbouring districts.
 
-🔗 **Live app:** https://huggingface.co/spaces/reaone/kerala-thermal-risk
+**Live app:** https://huggingface.co/spaces/reaone/kerala-thermal-risk
 
 Built with **R** and **Shiny**. Developed by **Arun Raveendran**.
 
